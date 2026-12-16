@@ -132,11 +132,16 @@ ekctl list reminders --list personal --completed false --search milk
 ekctl show reminder REMINDER_ID
 ekctl add reminder --list personal --title "Call dentist" --due "fri 5pm" --priority 1 --notes "..."
 ekctl update reminder REMINDER_ID --due "2026-03-10T09:00" --priority 5
+ekctl add reminder --list personal --title "Water plants" --due "2026-01-05 09:00" --recurrence-frequency weekly --recurrence-end-date 2026-01-26
+ekctl update reminder REMINDER_ID --recurrence-end-count 4     # partial edit keeps the rest of the rule
+ekctl update reminder REMINDER_ID --recurrence-frequency none  # stop repeating
 ekctl complete reminder REMINDER_ID
 ekctl delete reminder REMINDER_ID
 ```
 
 Priority: `0` none, `1` high, `5` medium, `9` low. Reminder list IDs come from `list calendars` entries with `type: "reminder"`.
+
+Reminders take the same `--recurrence-*` flags as events, with the same meaning (`--recurrence-frequency none` removes the repeat, `--recurrence-end-date none` makes it open-ended, a partial edit keeps the rest of the rule). A repeating reminder needs a due date: pass `--due` or have one already. There is no `--span` or `--occurrence` for reminders; an update changes the one reminder. Reminder output has `hasRecurrenceRules` and `recurrenceRules`, shaped like an event's.
 
 ## Finding free time
 

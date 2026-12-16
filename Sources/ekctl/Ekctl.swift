@@ -98,7 +98,7 @@ private func parseCalendarSelection(_ value: String?, format: OutputFormat) thro
     return ids
 }
 
-/// The `--recurrence-*` flags shared by `add event` and `update event`.
+/// The `--recurrence-*` flags shared by `add event`, `update event`, `add reminder` and `update reminder`.
 struct RecurrenceOptions: ParsableArguments {
     @Option(
         name: .long,
@@ -141,7 +141,7 @@ struct RecurrenceOptions: ParsableArguments {
 
     /// Parses and validates the flags, printing the error and failing the
     /// command on bad input — before the permission prompt, like dates.
-    func spec(forUpdate: Bool, format: OutputFormat) throws -> RecurrenceSpec {
+    func spec(forUpdate: Bool, format: OutputFormat, noun: String = "event") throws -> RecurrenceSpec {
         func fail(_ message: String) -> Error {
             print(JSONOutput.error(message).format(format))
             return ExitCode.failure
@@ -189,7 +189,7 @@ struct RecurrenceOptions: ParsableArguments {
         // frequency; an update may be adjusting the event's existing rule,
         // which only the store can tell us about.
         if !forUpdate && spec.frequency == nil && spec.hasRuleDetails {
-            throw fail("--recurrence-* flags need --recurrence-frequency to say how often the event repeats.")
+            throw fail("--recurrence-* flags need --recurrence-frequency to say how often the \(noun) repeats.")
         }
         if spec.frequency != nil {
             do { try spec.validate(against: spec) } catch { throw fail("\(error)") }
@@ -522,6 +522,8 @@ struct AddReminder: ParsableCommand {
     @Option(name: .long, help: "Optional notes.")
     var notes: String?
 
+    @OptionGroup var recurrence: RecurrenceOptions
+
     @OptionGroup var outputFormat: OutputFormatOptions
 
     func run() throws {
@@ -531,6 +533,16 @@ struct AddReminder: ParsableCommand {
             dueDate = try parseDateOption(due, flag: "--due", format: outputFormat.format)
         }
         let dueDateOnly = due.map { DateParsing.isDateOnly($0) } ?? false
+
+        let recurrenceSpec = try recurrence.spec(
+            forUpdate: false, format: outputFormat.format, noun: "reminder")
+        do {
+            _ = try ReminderRecurrence.resolve(
+                recurrenceSpec, current: nil, hasDueDate: dueDate != nil)
+        } catch {
+            print(JSONOutput.error("\(error)").format(outputFormat.format))
+            throw ExitCode.failure
+        }
 
         // Parse priority: require an integer when provided, else error
         var priorityInt: Int = 0
@@ -556,7 +568,8 @@ struct AddReminder: ParsableCommand {
             dueDate: dueDate,
             dueDateOnly: dueDateOnly,
             priority: priorityInt,
-            notes: notes
+            notes: notes,
+            recurrence: recurrenceSpec
         )
         try emit(result, format: outputFormat.format)
     }
@@ -716,6 +729,8 @@ struct UpdateReminder: ParsableCommand {
     @Option(name: .long, help: "Mark as completed (true/false).")
     var completed: Bool?
 
+    @OptionGroup var recurrence: RecurrenceOptions
+
     @OptionGroup var outputFormat: OutputFormatOptions
 
     func run() throws {
@@ -725,6 +740,9 @@ struct UpdateReminder: ParsableCommand {
             dueDate = try parseDateOption(due, flag: "--due", format: outputFormat.format)
         }
         let dueDateOnly = due.map { DateParsing.isDateOnly($0) } ?? false
+
+        let recurrenceSpec = try recurrence.spec(
+            forUpdate: true, format: outputFormat.format, noun: "reminder")
 
         var priorityInt: Int?
         if let priority = priority {
@@ -747,7 +765,8 @@ struct UpdateReminder: ParsableCommand {
             dueDateOnly: dueDateOnly,
             priority: priorityInt,
             notes: notes,
-            completed: completed
+            completed: completed,
+            recurrence: recurrenceSpec
         )
         try emit(result, format: outputFormat.format)
     }

@@ -1328,7 +1328,8 @@ public class EventKitManager {
         dueDate: Date?,
         dueDateOnly: Bool = false,
         priority: Int,
-        notes: String?
+        notes: String?,
+        recurrence: RecurrenceSpec = RecurrenceSpec()
     ) -> JSONOutput {
         guard let calendar = eventStore.calendar(withIdentifier: listID) else {
             return JSONOutput.error("Reminder list not found with ID: \(listID)")
@@ -1351,6 +1352,17 @@ public class EventKitManager {
         }
 
         do {
+            if case .set(let rule) = try ReminderRecurrence.resolve(
+                recurrence, current: nil, hasDueDate: dueDate != nil),
+                let ekRule = rule.ekRule
+            {
+                reminder.recurrenceRules = [ekRule]
+            }
+        } catch {
+            return JSONOutput.error("\(error)")
+        }
+
+        do {
             try eventStore.save(reminder, commit: true)
             return JSONOutput.success([
                 "status": "success",
@@ -1370,11 +1382,24 @@ public class EventKitManager {
         dueDateOnly: Bool = false,
         priority: Int?,
         notes: String?,
-        completed: Bool?
+        completed: Bool?,
+        recurrence: RecurrenceSpec = RecurrenceSpec()
     ) -> JSONOutput {
         guard let reminder = eventStore.calendarItem(withIdentifier: reminderID) as? EKReminder
         else {
             return JSONOutput.error("Reminder not found with ID: \(reminderID)")
+        }
+
+        // Decided before anything is changed, so a bad repeat leaves the
+        // reminder as it was.
+        let change: ReminderRecurrence.Change
+        do {
+            change = try ReminderRecurrence.resolve(
+                recurrence,
+                current: reminder.recurrenceRules?.first.map(RecurrenceSpec.init),
+                hasDueDate: dueDate != nil || reminder.dueDateComponents != nil)
+        } catch {
+            return JSONOutput.error("\(error)")
         }
 
         if let title = title { reminder.title = title }
@@ -1387,6 +1412,11 @@ public class EventKitManager {
         if let dueDate = dueDate {
             reminder.dueDateComponents = Self.reminderDueComponents(
                 for: dueDate, dateOnly: dueDateOnly)
+        }
+        switch change {
+        case .unchanged: break
+        case .remove: reminder.recurrenceRules = nil
+        case .set(let rule): reminder.recurrenceRules = rule.ekRule.map { [$0] }
         }
 
         do {
@@ -1587,8 +1617,8 @@ public class EventKitManager {
             dict["travelTimeMinutes"] = NSNull()
         }
         dict["hasRecurrenceRules"] = event.hasRecurrenceRules
-        dict["recurrenceRules"] = (event.recurrenceRules ?? []).map {
-            RecurrenceSpec($0).outputDict { formatter.string(from: $0) }
+        dict["recurrenceRules"] = Self.recurrenceRuleDicts(event.recurrenceRules) {
+            formatter.string(from: $0)
         }
         // Every occurrence of a series shares `id`, so this is what tells
         // them apart — and what `--occurrence` takes back.
@@ -1662,7 +1692,19 @@ public class EventKitManager {
             dict["url"] = url.absoluteString
         }
 
+        dict["hasRecurrenceRules"] = reminder.hasRecurrenceRules
+        dict["recurrenceRules"] = Self.recurrenceRuleDicts(reminder.recurrenceRules) {
+            formatter.string(from: $0)
+        }
+
         return dict
+    }
+
+    /// The `recurrenceRules` output field, the same shape for events and reminders.
+    static func recurrenceRuleDicts(
+        _ rules: [EKRecurrenceRule]?, formatDate: (Date) -> String
+    ) -> [[String: Any]] {
+        (rules ?? []).map { RecurrenceSpec($0).outputDict(formatDate: formatDate) }
     }
 }
 

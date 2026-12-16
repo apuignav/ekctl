@@ -858,6 +858,18 @@ ekctl add reminder \
 }
 ```
 
+#### Repeating reminders
+
+`add reminder` and `update reminder` take the same `--recurrence-*` flags as events (see [Recurrence flags](#add-event)), with the same meaning:
+
+```bash
+# Weekly, until 26 January (the last reminder is on or before that day)
+ekctl add reminder --list personal --title "Water plants" --due "2026-01-05 09:00" \
+  --recurrence-frequency weekly --recurrence-end-date 2026-01-26
+```
+
+A repeating reminder needs a due date: pass `--due`, or the reminder must already have one. A reminder has no series or occurrences in EventKit, so there is no `--span` or `--occurrence`; an update always changes the one reminder. `hasRecurrenceRules` and `recurrenceRules` in the output show the rule, in the same shape as for events.
+
 ### Update Reminder
 
 **Command:**
@@ -877,6 +889,13 @@ ekctl update reminder REMINDER_ID --priority 1 --due "2026-03-10T09:00:00Z"
 
 # Mark as completed via update (same effect as complete command)
 ekctl update reminder REMINDER_ID --completed true
+
+# Change a repeat: end after 4 occurrences (keeps the rest of the rule)
+ekctl update reminder REMINDER_ID --recurrence-end-count 4
+
+# Make it open-ended, or stop repeating
+ekctl update reminder REMINDER_ID --recurrence-end-date none
+ekctl update reminder REMINDER_ID --recurrence-frequency none
 ```
 
 **Output:**

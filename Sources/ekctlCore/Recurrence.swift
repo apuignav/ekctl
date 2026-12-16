@@ -393,3 +393,46 @@ public enum RecurrenceParsing {
         }
     }
 }
+
+/// What a reminder's repeat flags do to the reminder, decided before EventKit
+/// is touched so the rules can be tested without a store.
+public enum ReminderRecurrence {
+    public enum Change: Equatable {
+        /// No `--recurrence-*` flag was given.
+        case unchanged
+        /// `--recurrence-frequency none`: drop the repeat.
+        case remove
+        /// The rule the reminder ends up with.
+        case set(RecurrenceSpec)
+    }
+
+    /// - Parameters:
+    ///   - spec: the flags the user passed.
+    ///   - current: the reminder's existing rule (nil on add, or when it doesn't repeat).
+    ///   - hasDueDate: whether the reminder has a due date once the command is applied
+    ///     (passed now or already set). EventKit refuses to save a repeating reminder without one.
+    public static func resolve(
+        _ spec: RecurrenceSpec, current: RecurrenceSpec?, hasDueDate: Bool
+    ) throws -> Change {
+        if spec.isEmpty { return .unchanged }
+        if spec.removesRecurrence {
+            guard current != nil else {
+                throw RecurrenceParsingError(
+                    description: "The reminder doesn't repeat, so there's no recurrence to remove.")
+            }
+            return .remove
+        }
+        let rule = spec.applying(to: current)
+        guard case .some(.some) = rule.frequency else {
+            throw RecurrenceParsingError(
+                description: "The reminder doesn't repeat, so there's no recurrence to change. "
+                    + "Pass --recurrence-frequency to make it repeat.")
+        }
+        try spec.validate(against: rule)
+        guard hasDueDate else {
+            throw RecurrenceParsingError(
+                description: "A repeating reminder needs a due date. Pass --due along with --recurrence-*.")
+        }
+        return .set(rule)
+    }
+}
