@@ -283,3 +283,129 @@ private extension RecurrenceSpec {
         self.monthsOfTheYear = monthsOfTheYear
     }
 }
+
+final class ReminderRecurrenceTests: XCTestCase {
+
+    private func parse(
+        frequency: String? = nil, endCount: String? = nil, endDate: Date? = nil,
+        clearEndDate: Bool = false, days: String? = nil, allowNone: Bool
+    ) throws -> RecurrenceSpec {
+        try RecurrenceParsing.parse(
+            frequency: frequency, interval: nil, endCount: endCount, endDate: endDate,
+            clearEndDate: clearEndDate, days: days, months: nil, daysOfMonth: nil,
+            weeksOfYear: nil, daysOfYear: nil, setPositions: nil, allowNone: allowNone)
+    }
+
+    private func assertThrows(_ message: String, _ body: () throws -> Any) {
+        XCTAssertThrowsError(try body()) { error in
+            XCTAssertTrue("\(error)".contains(message), "\"\(error)\" should mention \"\(message)\"")
+        }
+    }
+
+    private let weeklyUntil = Date(timeIntervalSince1970: 1_769_385_599)  // 25 Jan 2026
+
+    // MARK: Add
+
+    func testAddWeeklyUntilDateBuildsRule() throws {
+        let spec = try parse(frequency: "weekly", endDate: weeklyUntil, allowNone: false)
+        guard case .set(let rule) = try ReminderRecurrence.resolve(spec, current: nil, hasDueDate: true)
+        else { return XCTFail("expected a rule") }
+        let ek = try XCTUnwrap(rule.ekRule)
+        XCTAssertEqual(ek.frequency, .weekly)
+        XCTAssertEqual(ek.interval, 1)
+        XCTAssertEqual(ek.recurrenceEnd?.endDate, weeklyUntil)
+    }
+
+    func testAddWithoutRecurrenceIsUnchanged() throws {
+        XCTAssertEqual(
+            try ReminderRecurrence.resolve(RecurrenceSpec(), current: nil, hasDueDate: false), .unchanged)
+    }
+
+    func testAddRepeatWithoutDueDateFails() throws {
+        let spec = try parse(frequency: "daily", allowNone: false)
+        assertThrows("needs a due date") {
+            try ReminderRecurrence.resolve(spec, current: nil, hasDueDate: false)
+        }
+    }
+
+    func testAddRejectsNone() {
+        assertThrows("only applies to update") { try self.parse(frequency: "none", allowNone: false) }
+    }
+
+    func testInvalidCombinationIsRejected() throws {
+        let spec = try parse(frequency: "daily", days: "mon", allowNone: false)
+        assertThrows("doesn't apply to a daily") {
+            try ReminderRecurrence.resolve(spec, current: nil, hasDueDate: true)
+        }
+    }
+
+    // MARK: Update
+
+    private func existing() throws -> RecurrenceSpec {
+        var spec = try parse(frequency: "weekly", days: "mon,wed", allowNone: false)
+        spec.end = .count(10)
+        return spec
+    }
+
+    func testPartialEditKeepsRestOfRule() throws {
+        let edit = try parse(endCount: "4", allowNone: true)
+        guard case .set(let rule) = try ReminderRecurrence.resolve(
+            edit, current: try existing(), hasDueDate: true)
+        else { return XCTFail("expected a rule") }
+        XCTAssertEqual(rule.frequency, .some(.weekly))
+        XCTAssertEqual(rule.daysOfTheWeek?.map(\.weekday), [2, 4])
+        XCTAssertEqual(rule.end, .count(4))
+    }
+
+    func testEndDateNoneMakesOpenEnded() throws {
+        let edit = try parse(clearEndDate: true, allowNone: true)
+        guard case .set(let rule) = try ReminderRecurrence.resolve(
+            edit, current: try existing(), hasDueDate: true)
+        else { return XCTFail("expected a rule") }
+        XCTAssertEqual(rule.end, .never)
+        XCTAssertNil(rule.ekRule?.recurrenceEnd)
+    }
+
+    func testFrequencyNoneRemovesRepeat() throws {
+        let edit = try parse(frequency: "none", allowNone: true)
+        XCTAssertEqual(
+            try ReminderRecurrence.resolve(edit, current: try existing(), hasDueDate: false), .remove)
+    }
+
+    func testRemovingOnNonRepeatingReminderFails() throws {
+        let edit = try parse(frequency: "none", allowNone: true)
+        assertThrows("no recurrence to remove") {
+            try ReminderRecurrence.resolve(edit, current: nil, hasDueDate: true)
+        }
+    }
+
+    func testPartialEditOnNonRepeatingReminderFails() throws {
+        let edit = try parse(endCount: "4", allowNone: true)
+        assertThrows("no recurrence to change") {
+            try ReminderRecurrence.resolve(edit, current: nil, hasDueDate: true)
+        }
+    }
+
+    func testUpdateRepeatNeedsDueDateFromEitherSource() throws {
+        let edit = try parse(frequency: "daily", allowNone: true)
+        assertThrows("needs a due date") {
+            try ReminderRecurrence.resolve(edit, current: nil, hasDueDate: false)
+        }
+        XCTAssertNoThrow(try ReminderRecurrence.resolve(edit, current: nil, hasDueDate: true))
+    }
+
+    // MARK: Output
+
+    func testOutputShowsRuleInEventShape() throws {
+        var spec = try parse(frequency: "weekly", days: "mon", allowNone: false)
+        spec.end = .count(3)
+        let rule = try XCTUnwrap(spec.ekRule)
+        let dicts = EventKitManager.recurrenceRuleDicts([rule]) { _ in "" }
+        XCTAssertEqual(dicts.count, 1)
+        XCTAssertEqual(dicts[0]["frequency"] as? String, "weekly")
+        XCTAssertEqual(dicts[0]["interval"] as? Int, 1)
+        XCTAssertEqual(dicts[0]["daysOfTheWeek"] as? [String], ["mon"])
+        XCTAssertEqual(dicts[0]["endCount"] as? Int, 3)
+        XCTAssertTrue(EventKitManager.recurrenceRuleDicts(nil) { _ in "" }.isEmpty)
+    }
+}
